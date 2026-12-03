@@ -1,10 +1,14 @@
+<!doctype html>
+<html lang="en">
 <title>Ground Zero</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@700;900&family=Chakra+Petch:wght@500;600&family=IM+Fell+English:ital@0;1&display=swap">
 <style>
-/* Layout: bunker console. Title strip, framed test arena filling the screen, spawn rack along the bottom. */
+/* Layout: bunker console. Title strip, a framed test arena kept to a comfortable size and shape, spawn rack along the bottom (or in a side panel on wide screens). */
 :root{
   --soot:#16120e;
   --panel:#221b15;
@@ -31,8 +35,8 @@
 }
 html{box-sizing:border-box;height:100%}
 *,*::before,*::after{box-sizing:inherit}
-body{height:100%;background:var(--soot);color:var(--bone);font-family:var(--f-ui);overflow:hidden;-webkit-user-select:none;user-select:none}
-.app{height:100%;display:flex;flex-direction:column;gap:8px;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+body{height:100%;margin:0;background:var(--soot);color:var(--bone);font-family:var(--f-ui);overflow:hidden;-webkit-user-select:none;user-select:none}
+.app{height:100%;width:100%;max-width:1600px;margin-inline:auto;display:flex;flex-direction:column;gap:8px;padding-block:10px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand{display:flex;align-items:baseline;gap:10px;min-width:0}
 h1{margin:0;font-family:var(--f-display);font-weight:900;font-size:clamp(26px,6vw,34px);line-height:1;letter-spacing:.03em;text-transform:uppercase;text-wrap:balance}
@@ -42,14 +46,17 @@ h1 span{color:var(--rust)}
 .tools button{font:600 11px/1 var(--f-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--bone);background:var(--panel);border:1px solid var(--seam);border-radius:3px;padding:8px 10px;cursor:pointer}
 .tools button[aria-pressed="true"]{border-color:var(--brass);color:var(--brass)}
 .tools button:active{transform:translateY(1px)}
-.arena{position:relative;flex:1;min-height:0;border:1px solid var(--seam);border-radius:3px;overflow:hidden;background:var(--soot)}
+.stagewrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;container-type:size}
+.arena{position:relative;width:100%;height:100%;border:1px solid var(--seam);border-radius:3px;overflow:hidden;background:var(--soot)}
+/* on bigger screens the arena keeps a sensible shape (between 1.45:1 and 2.1:1) instead of stretching edge to edge */
+@media (min-width: 760px){ .arena{width:min(100cqw, 100cqh * 2.1);height:min(100cqh, 100cqw / 1.45)} }
 #stage{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 #stage.dragging{cursor:grabbing}
 .hint{margin:0;font-size:11.5px;color:var(--dust);letter-spacing:.02em;line-height:1.35}
 .hint b{color:var(--bone);font-weight:600}
 .rack{display:flex;flex-wrap:wrap;gap:8px 10px}
 .group{display:flex;flex-direction:column;gap:5px;flex:none}
-@media (max-width: 900px), (pointer: coarse) {
+@media (max-width: 1179px), (pointer: coarse) {
   .rack{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity;touch-action:pan-x;padding-bottom:6px;scrollbar-width:thin;scrollbar-color:var(--seam) transparent;-webkit-mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 0,#000 calc(100% - 28px),transparent)}
   .rack .group{scroll-snap-align:start}
   .rack .group:last-child{padding-right:28px}
@@ -74,6 +81,18 @@ body.rage-on .spawn[data-rage]{border-color:#ff4d3d;box-shadow:inset 0 0 0 1px #
 #tool-remove[aria-pressed="true"]{border-color:var(--rust);color:var(--bone);background:#3a1f12}
 button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 [hidden]{display:none!important}
+/* wide screens with a mouse: the spawn rack moves into a scrollable side panel so the arena gets the full height */
+@media (min-width: 1180px) and (pointer: fine) {
+  .app{display:grid;grid-template-columns:minmax(0,1fr) 296px;grid-template-rows:auto minmax(0,1fr) auto;column-gap:16px;row-gap:8px}
+  .top{grid-column:1 / -1}
+  .stagewrap{grid-column:1;grid-row:2}
+  .hint{grid-column:1;grid-row:3}
+  .rack{grid-column:2;grid-row:2 / 4;min-height:0;flex-direction:column;flex-wrap:nowrap;gap:12px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px 6px 8px 2px;scrollbar-width:thin;scrollbar-color:var(--seam) transparent}
+  .rack::-webkit-scrollbar{width:5px}
+  .rack::-webkit-scrollbar-thumb{background:var(--seam);border-radius:3px}
+  .rack .row{flex-wrap:wrap}
+  .rack .glabel{position:sticky;top:0;z-index:1;background:var(--soot);padding-block:2px}
+}
 .llm-panel{position:fixed;z-index:40;left:50%;top:50%;transform:translate(-50%,-50%);width:min(430px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:var(--panel);border:1px solid var(--seam);border-radius:4px;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.6);font:12px/1.45 var(--f-ui);color:var(--bone);-webkit-user-select:text;user-select:text}
 .llm-panel h2{margin:0 0 8px;font:900 22px/1 var(--f-display);letter-spacing:.04em;text-transform:uppercase;color:var(--brass)}
 .llm-panel p,.llm-panel ol{margin:0 0 10px;color:var(--dust)}
@@ -178,8 +197,10 @@ button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
     </div>
   </header>
 
-  <div class="arena" id="arena">
-    <canvas id="stage" aria-label="Ground Zero sandbox arena"></canvas>
+  <div class="stagewrap">
+    <div class="arena" id="arena">
+      <canvas id="stage" aria-label="Ground Zero sandbox arena"></canvas>
+    </div>
   </div>
 
   <p class="hint" id="hint"><b>Drag</b> to grab and throw. <b>Tap</b> a gun to fire it or a barrel to light it. Drop the <b>gloves</b> on a stickman to power up their punch. The <b>Tween box</b> bounces whoever stands on it.</p>
@@ -8992,3 +9013,4 @@ requestAnimationFrame(frame);
 window.__gz = { update, get bodies() { return bodies; }, get tally() { return tally; }, fire, spawn, get FLOOR() { return FLOOR; } };
 })();
 </script>
+</html>
