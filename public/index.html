@@ -104,6 +104,15 @@ button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 .llm-panel input:focus{outline:2px solid var(--brass);outline-offset:1px}
 .llm-stat{padding:8px;border:1px solid var(--seam);border-radius:3px;background:rgba(0,0,0,.25)}
 .llm-stat.ok{color:#7dff9a;border-color:#2f6b3c}
+.llm-eye{margin:0 0 12px;padding:8px;overflow-x:auto;background:var(--soot);border:1px solid var(--seam);border-radius:3px;font:10px/1.15 ui-monospace,Menlo,Consolas,monospace;color:#9fdcea;white-space:pre}
+.llm-order{position:absolute;left:8px;bottom:6px;z-index:3;display:flex;gap:4px;width:min(340px,calc(100% - 16px))}
+.llm-order[hidden]{display:none}
+.llm-order input{flex:1;min-width:0;padding:5px 8px;background:rgba(8,12,14,.84);border:1px solid #2c6f80;border-radius:3px;color:var(--bone);font:12px var(--f-ui)}
+.llm-order input::placeholder{color:#6f9aa5}
+.llm-order input:focus{outline:2px solid #5ce1ff;outline-offset:0}
+.llm-order button{padding:5px 10px;background:#123a44;border:1px solid #2c6f80;border-radius:3px;color:#5ce1ff;font:600 11px var(--f-ui);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.llm-order button:focus-visible{outline:2px solid #5ce1ff;outline-offset:1px}
+@media (pointer:coarse){.llm-order input{font-size:16px}}
 .llm-stat.bad{color:#ff9a7a;border-color:#6b2f22}
 .llm-btns{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .llm-btns button{font:600 11px/1 var(--f-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--bone);background:var(--soot);border:1px solid var(--seam);border-radius:3px;padding:9px 12px;cursor:pointer}
@@ -200,6 +209,7 @@ button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
   <div class="stagewrap">
     <div class="arena" id="arena">
       <canvas id="stage" aria-label="Ground Zero sandbox arena"></canvas>
+      <form class="llm-order" id="llm-order" hidden autocomplete="off"><input id="llm-order-in" type="text" maxlength="120" spellcheck="false" enterkeyhint="send" aria-label="Order for the LLM Bot" placeholder="Tell LLM Bot what to do…"><button type="submit">Send</button></form>
     </div>
   </div>
 
@@ -303,6 +313,8 @@ button:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
   <label for="llm-model">Model name <span>(leave blank to use the loaded model)</span></label>
   <input id="llm-model" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. qwen3.8-27b" style="margin:-6px 0 10px">
   <p class="llm-stat" id="llm-stat" aria-live="polite">Not connected yet.</p>
+  <p><b>What it sees.</b> Before each decision the game reads the arena&rsquo;s pixels and scans every character and item, no AI involved. This is its last look (Y is the bot, numbers are characters, letters are items, * explosions, ^ fire, ~ movement):</p>
+  <pre class="llm-eye" id="llm-eye">No look yet. Spawn an LLM Bot.</pre>
   <div class="llm-btns"><button type="button" id="llm-test">Test connection</button><button type="button" id="llm-done">Done</button></div>
 </div>
 
@@ -1413,7 +1425,7 @@ function botThink(b, dt) {
       } else { b.walk = 0; b.status = 'IDLE'; }
       return;
     } else {
-      const guns = items().filter(o => GUN[o.type] && !o.holder && !o.dragged);
+      const guns = items().filter(o => GUN[o.type] && !o.holder && !o.dragged && !(o.dropBy === b && o.dropUntil > performance.now()));
       const fresh = guns.filter(o => o.type !== b.lastType);
       target = nearestBy(fresh.length ? fresh : guns, pel.x);
     }
@@ -5096,12 +5108,157 @@ const LLM_PERSONAS = [
   'a survivor who plays safe when hurt and aggressive when healthy'
 ];
 const llmShuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* ---------------- LLM Bot eyes: no AI involved ----------------
+   Before every decision the game reads the arena's own pixels (shrunk to a 48x12 grid) and scans every entity,
+   then turns both into a text map the model can read. Pixels show what is happening (explosions, fire, movement, debris);
+   the entity scan says who and what is where. */
+const EYE_COLS = 48, EYE_ROWS = 12, EYE_PX = 8;
+const EYE = { cv: null, cx: null, base: null, pre: null, preAt: -1e9, bgKey: '', text: '', stats: null };
+const EYE_NAME = { owner: 'THE OWNER', llm: 'LLM BOT', streamer: 'STREAMER BOT', playbtn: 'PLAY BUTTON', mutant: 'MUTANT BOT', avenger: 'AVENGED DUMMY', airbot: 'AIR BOT' };
+const EYE_NOTE = { unknown: 'cannot be hurt, stay away', owner: 'cannot die, do not bother', avenger: 'deadly once serious' };
+const eyeName = o => ROLE_NAME[o.role] || EYE_NAME[o.role] || String(o.role || 'dummy').toUpperCase();
+// shrink a canvas into the grid's pixel buffer; null when pixels can't be read (no real canvas, camera zoomed in a cutscene)
+function eyePixels(src, hgt) {
+  const gw = EYE_COLS * EYE_PX, gh = EYE_ROWS * EYE_PX;
+  try {
+    if (!src || !src.width) return null;
+    if (!EYE.cv) { EYE.cv = document.createElement('canvas'); EYE.cv.width = gw; EYE.cv.height = gh; EYE.cx = EYE.cv.getContext('2d', { willReadFrequently: true }); }
+    const c = EYE.cx; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high'; c.clearRect(0, 0, gw, gh);
+    c.drawImage(src, 0, 0, src.width, Math.max(1, Math.round(hgt)), 0, 0, gw, gh);
+    const im = c.getImageData(0, 0, gw, gh);
+    return im && im.data && im.data.length >= gw * gh * 4 ? im.data : null;
+  } catch (e) { return null; }
+}
+// per-cell numbers from raw RGBA: brightness, fire-coloured pixels, white-hot pixels
+function eyeCells(data, cols = EYE_COLS, rows = EYE_ROWS, px = EYE_PX) {
+  const n = cols * rows, gw = cols * px, L = new Float32Array(n), hot = new Uint8Array(n), wht = new Uint8Array(n);
+  for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
+    const k = cy * cols + cx; let sum = 0;
+    for (let y = 0; y < px; y++) for (let x = 0; x < px; x++) {
+      const i = ((cy * px + y) * gw + cx * px + x) * 4, r = data[i], g = data[i + 1], b = data[i + 2], l = 0.3 * r + 0.59 * g + 0.11 * b;
+      sum += l;
+      if (r > 225 && g > 215 && b > 190) wht[k]++;
+      else if (r > 190 && g > 60 && g < 215 && b < 120 && r - b > 110) hot[k]++;
+    }
+    L[k] = sum / (px * px);
+  }
+  return { L, hot, wht, cols, rows, px };
+}
+// the pixel layer of the map: * flash or explosion, ^ fire, ~ movement, # something that isn't the wall, . nothing
+function eyeRead(cur, pre, base, mask) {
+  const { cols, rows, px } = cur, n = cols * rows, a = px * px, out = [];
+  // a screen flash or camera shake changes every cell at once: measure that and take it out, so only local changes count
+  const med = f => { const v = new Float32Array(n); for (let k = 0; k < n; k++) v[k] = f(k); v.sort(); return v[n >> 1]; };
+  const gm = pre ? med(k => cur.L[k] - pre.L[k]) : 0, gn = base ? med(k => cur.L[k] - base[k]) : 0;
+  const jit = pre ? med(k => Math.abs(cur.L[k] - pre.L[k] - gm)) : 0, mvT = 14 + Math.max(0, jit - 3) * 3;
+  for (let k = 0; k < n; k++) {
+    if (mask && mask(k % cols, Math.floor(k / cols))) { out.push('.'); continue; }
+    const nov = base ? Math.abs(cur.L[k] - base[k] - gn) : 0, mv = pre ? Math.abs(cur.L[k] - pre.L[k] - gm) : 0, fresh = nov > 16 || mv > 10;
+    out.push(cur.wht[k] >= a * 0.12 && fresh ? '*' : cur.hot[k] >= a * 0.14 && fresh ? '^' : mv > mvT ? '~' : nov > 26 ? '#' : '.');
+  }
+  out.shaky = Math.abs(gm) > 10 || jit > 6;
+  return out;
+}
+// the HUD (tally top-left, style rank and kill feed top-right) is drawn on the same canvas; the eyes skip it
+const eyeHud = (c, r) => (r < 1 && c < EYE_COLS * 0.2) || (r < 4 && c >= EYE_COLS * 0.8);
+const eyeCol = x => clamp(Math.floor(x / W * EYE_COLS), 0, EYE_COLS - 1), eyeRow = y => clamp(Math.floor(y / FLOOR * EYE_ROWS), 0, EYE_ROWS - 1);
+// one look at the arena for bot b: returns the text block that goes into the prompt
+function eyeLook(b) {
+  const s = b.s, pel = b.pts[2], me = pel.x, cw = W / EYE_COLS;
+  const rel = x => { const d = Math.round((x - me) / s); return Math.abs(d) < 40 ? 'right next to you' : d < 0 ? (-d) + 'px to your left' : d + 'px to your right'; };
+  // pixels
+  let grid = null, cur = null;
+  if (camZ === 1 && typeof document !== 'undefined') {
+    const key = W + 'x' + H + '@' + DPR;
+    if (EYE.bgKey !== key) { const bd = eyePixels(bg, FLOOR * DPR); EYE.base = bd ? Float32Array.from(eyeCells(bd).L) : null; EYE.bgKey = key; EYE.pre = null; }
+    const d = eyePixels(cv, FLOOR * DPR);
+    if (d) {
+      cur = eyeCells(d);
+      const pre = EYE.pre && performance.now() - EYE.preAt < 600 ? EYE.pre : null;
+      grid = eyeRead(cur, pre, EYE.base, eyeHud);
+      // the wall baseline slowly learns lamp glow and stains, so only new things stand out
+      if (EYE.base) for (let k = 0; k < EYE.base.length; k++) EYE.base[k] += (cur.L[k] - EYE.base[k]) * 0.08;
+      EYE.pre = null;
+    }
+  }
+  const pix = grid ? grid.slice() : null;
+  if (!grid) grid = new Array(EYE_COLS * EYE_ROWS).fill('.');
+  const put = (x, y, ch) => { if (x < 0 || x > W || y > FLOOR + 4) return; grid[eyeRow(Math.min(y, FLOOR - 1)) * EYE_COLS + eyeCol(x)] = ch; };
+  // entities
+  const others = [];
+  for (const o of humans()) if (o !== b) others.push({ o, x: o.pts[2].x, kind: 'h' });
+  for (const v of vonks) if (v.st !== 'dead') others.push({ o: v, x: v.x, kind: 'v' });
+  for (const p of pbots) if (p.st !== 'dead') others.push({ o: p, x: p.x, kind: 'p' });
+  if (zoran) others.push({ o: zoran, x: zoran.x, kind: 'z' });
+  others.sort((p, q) => Math.abs(p.x - me) - Math.abs(q.x - me));
+  const shown = others.slice(0, 9), its = items().filter(o => !o.holder).sort((p, q) => Math.abs(mid(p).x - me) - Math.abs(mid(q).x - me)).slice(0, 8);
+  its.forEach((o, i) => { const m = mid(o); put(m.x, m.y, 'abcdefgh'[i]); });
+  const foes = projs.filter(p => p.owner !== b && isFinite(p.x) && isFinite(p.y));
+  for (const p of foes) put(p.x, p.y, 'o');
+  shown.forEach((e, i) => {
+    const ch = String(i + 1), o = e.o;
+    if (e.kind === 'h') { put(o.pts[0].x, o.pts[0].y, ch); put(o.pts[2].x, o.pts[2].y, ch); put((o.pts[8] || o.pts[2]).x, (o.pts[8] || o.pts[2]).y, ch); }
+    else put(o.x, o.y || FLOOR - 40 * s, ch);
+  });
+  put(b.pts[0].x, b.pts[0].y, 'Y'); put(pel.x, pel.y, 'Y'); put((b.pts[8] || pel).x, (b.pts[8] || pel).y, 'Y');
+  const rowsTxt = []; for (let r = 0; r < EYE_ROWS; r++) rowsTxt.push(grid.slice(r * EYE_COLS, (r + 1) * EYE_COLS).join(''));
+  rowsTxt.push('='.repeat(EYE_COLS));
+  // what the pixels say, in words
+  const myC = eyeCol(me), myR = eyeRow(b.pts[1].y), seen = [];
+  const NAMES = { '*': 'bright flash or explosion', '^': 'fire', '~': 'movement', '#': 'stuff that is not the wall (bodies, debris, smoke)' };
+  let danger = '';
+  if (pix) for (const ch of ['*', '^', '~', '#']) {
+    let cnt = 0, best = null;
+    for (let k = 0; k < pix.length; k++) if (pix[k] === ch) { cnt++; const dc = (k % EYE_COLS) - myC, dr = Math.floor(k / EYE_COLS) - myR, dd = Math.abs(dc) + Math.abs(dr) * 0.5; if (!best || dd < best.dd) best = { dc, dd }; }
+    if (!cnt) continue;
+    const far = Math.round(Math.abs(best.dc) * cw / s), where = Math.abs(best.dc) <= 1 ? 'right on you' : far + 'px to your ' + (best.dc < 0 ? 'left' : 'right');
+    seen.push(NAMES[ch] + ': ' + cnt + ' cell' + (cnt > 1 ? 's' : '') + ', nearest ' + where);
+    if ((ch === '*' || (ch === '^' && !b.fire)) && best.dd <= 2.5) danger = (ch === '^' ? 'fire' : 'an explosion') + ' is touching you';
+  }
+  const L = [];
+  L.push('EYES (your camera: the screen pixels shrunk to a ' + EYE_COLS + 'x' + EYE_ROWS + ' grid, left edge = left wall, bottom line = floor):');
+  L.push(...rowsTxt);
+  L.push('KEY: Y you, 1-9 characters (listed below), a-h floor items (listed below), o flying projectile, * flash or explosion, ^ fire, ~ movement, # something that is not the wall, . empty.');
+  L.push('PIXELS: ' + (pix ? (seen.join('; ') || 'nothing is happening, the arena is calm') + (pix.shaky ? '; the whole screen is shaking or flashing (something big just hit)' : '') : 'no picture this time, use the scan') + '.');
+  if (danger) L.push('DANGER: ' + danger + '.');
+  L.push('SCAN (every character, nearest first):');
+  if (!shown.length) L.push('  nobody, you are alone');
+  shown.forEach((e, i) => {
+    const o = e.o; let t;
+    if (e.kind === 'h') {
+      const vx = o.pts[2].x - o.pts[2].px, toward = Math.abs(vx) > 0.25 && Math.sign(vx) === Math.sign(me - o.pts[2].x);
+      t = eyeName(o) + (EYE_NOTE[o.role] ? ' (' + EYE_NOTE[o.role] + ')' : '') + (o.rage || (o.av && o.av.aggro) ? ' (angry)' : '') + ', hp ' + Math.round(o.hp) + (o.alive ? '' : ', knocked out') + (o.hold ? ', holding ' + o.hold.type : '') + (o.burn > 0 ? ', ON FIRE' : '') + (o.stun > 0 ? ', stunned' : '') + ', ' + rel(o.pts[2].x) + (o.alive && toward ? ', coming at you' : '');
+    } else t = ({ v: 'VONK (energy fighter)', p: 'PIXEL BOT (retro fighter)', z: 'ZORAN (giant, do not bother)' })[e.kind] + ', ' + rel(e.x);
+    L.push('  ' + (i + 1) + ' ' + t);
+  });
+  if (others.length > shown.length) L.push('  and ' + (others.length - shown.length) + ' more further away');
+  L.push('ITEMS ON THE FLOOR: ' + (its.length ? its.map((o, i) => 'abcdefgh'[i] + ' ' + o.type + (o.type === 'barrel' && o.fuse > 0 ? ' (LIT, about to explode)' : '') + ' ' + rel(mid(o).x)).join('; ') : 'none') + '.');
+  const inc = {}, around = {};
+  for (const p of foes) {
+    const toward = Math.sign(p.vx || 0) === Math.sign(me - p.x) && Math.abs(p.x - me) < 700 * s;
+    const k = p.type + (toward ? ' from the ' + (p.x < me ? 'left' : 'right') : '');
+    (toward ? inc : around)[k] = ((toward ? inc : around)[k] || 0) + 1;
+  }
+  const lst = o => Object.entries(o).map(([k, n]) => n + ' ' + k + (n > 1 ? 's' : '')).join(', ');
+  L.push('INCOMING AT YOU: ' + (lst(inc) || 'nothing') + '.' + (Object.keys(around).length ? ' Also flying: ' + lst(around) + '.' : ''));
+  const txt = L.join('\n');
+  EYE.text = txt;
+  if (llmEyeOut && llmPanel && !llmPanel.hidden) llmEyeOut.textContent = rowsTxt.join('\n');
+  return txt;
+}
+// a quick grab a few frames before the real look, so the map can show what is moving
+function eyePrime() {
+  if (camZ !== 1 || typeof document === 'undefined') return;
+  const d = eyePixels(cv, FLOOR * DPR);
+  if (d) { EYE.pre = eyeCells(d); EYE.preAt = performance.now(); }
+}
 function llmSystem(b) {
   const M = b.llm;
   return [
     'You are the brain of "LLM Bot", a robot stickman in Ground Zero, a 2D side-view ragdoll physics sandbox.',
     'Your personality: ' + (M.persona || LLM_PERSONAS[0]) + '.',
-    'Every few seconds you get the arena state. Think about it before choosing: how far away the enemies are, what they are holding, your health, what you already have, and what you did recently. Pick what fits this exact moment, not a habit.',
+    'Every few seconds you get the arena state. You can SEE: the EYES map is the real screen, read pixel by pixel and shrunk to a grid, with every character and item marked on it. Look at it before choosing: where the enemies are, explosions or fire near you (* and ^), what is flying at you, what they are holding, your health, what you already have, and what you did recently. Pick what fits this exact moment, not a habit.',
     'Actions:',
     '- walk: move for a moment. Needs "dir": "left" or "right".',
     '- fight: grab the nearest weapon or attack the nearest enemy for a few seconds.',
@@ -5111,9 +5268,11 @@ function llmSystem(b) {
     ...llmShuffle(LLM_ADD).map(k => '    ' + (LLM_POWER[k] || k)),
     '- shield: an energy shield that blocks most damage for 5 seconds (when hurt or under fire).',
     '- hack: the nearest enemy drops its weapon and freezes for a few seconds (great against armed enemies).',
-    '- jump: hop.',
+    '- drop: let go of what you are holding (a weapon that is wrong for this range, or to free your hands).',
+    '- jump: hop (dodge projectiles or explosions).',
     '- idle: stand and watch.',
-    'Rules: do not spawn or add the same thing you used in your recent actions unless it clearly wins the fight. Vary your play.',
+    'Rules: do not spawn or add the same thing you used in your recent actions unless it clearly wins the fight. Vary your play. If something is flying at you or fire is touching you, deal with that first.',
+    'If the state includes an ORDER FROM THE PLAYER, the human playing typed it: do it now with the closest action you have, in your own style, and answer them in "say".',
     'Reply with ONLY one JSON object, no other text, with these fields:',
     '{"thought": "<your reasoning about this moment, max 10 words>", "action": "<one action>", "dir": "<left|right, walk only>", "what": "<item or power, spawn/add only>", "say": "<optional, max 5 words, punchy>"}'
   ].join('\n');
@@ -5124,18 +5283,14 @@ function llmStateText(b) {
   const L = [];
   const pw = [b.fire && 'fire', b.gloves && 'gloves', b.shoes && 'shoes', b.tween && 'fruit', b.stand && 'totem', b.spinach && 'spinach'].filter(Boolean);
   L.push('YOU: hp ' + Math.round(b.hp) + '/100, ' + pct(pel.x) + '% across the arena (0% = left wall, 100% = right wall), holding ' + (b.hold ? ITEMS[b.hold.type].label : 'nothing') + ', powers: ' + (pw.join(', ') || 'none') + '.');
-  const H = humans().filter(o => o !== b).slice(0, 7).map(o => (ROLE_NAME[o.role] || 'DUMMY') + (o.rage ? ' (angry)' : '') + ' hp ' + Math.round(o.hp) + (o.alive ? '' : ' (knocked out)') + (o.hold ? ' holding ' + o.hold.type : '') + ', ' + rel(o.pts[2].x));
-  for (const v of vonks) if (v.st !== 'dead') H.push('VONK (energy fighter), ' + rel(v.x));
-  for (const p of pbots) if (p.st !== 'dead') H.push('PIXEL BOT (retro fighter), ' + rel(p.x));
-  L.push('OTHERS: ' + (H.length ? H.join('; ') : 'nobody, you are alone') + '.');
-  const its = items().filter(o => !o.holder).slice(0, 8);
-  L.push('ITEMS ON THE FLOOR: ' + (its.length ? its.map(o => o.type + ' ' + rel(mid(o).x)).join('; ') : 'none') + '.');
+  L.push(eyeLook(b));
   const near = humans().filter(o => o !== b && o.alive).map(o => Math.abs(o.pts[2].x - pel.x) / b.s).sort((p, q) => p - q)[0];
   L.push('NEAREST ENEMY: ' + (near == null ? 'none' : near < 90 ? 'very close (melee range)' : near < 260 ? 'close' : near < 500 ? 'middle distance' : 'far away') + '.');
   const used = Object.entries(b.llm.used || {}).sort((p, q) => q[1] - p[1]).map(([k, n]) => k + ' x' + n);
   L.push('THINGS YOU ALREADY USED THIS FIGHT: ' + (used.join(', ') || 'nothing yet') + '.');
   L.push('YOUR LAST ACTIONS (oldest first): ' + (b.llm.hist.slice(-6).join(', ') || 'none yet') + '.');
-  L.push('Think, then choose your next action.');
+  if (b.llm.order) L.push('ORDER FROM THE PLAYER: ' + JSON.stringify(b.llm.order.text) + '. Do it now.');
+  L.push('Look at the map, think, then choose your next action.');
   return L.join('\n');
 }
 function llmJSON(txt) {
@@ -5159,27 +5314,33 @@ async function llmCall(messages, maxTok) {
   } finally { clearTimeout(timer); }
 }
 async function llmAsk(b) {
-  const M = b.llm; LLM.busy = true; M.pending = true; M.askT = 0;
+  const M = b.llm; LLM.busy = true; M.pending = true; M.askT = 0; M.scanT = 0;
+  const ord = M.order, seq = M.orderSeq || 0;
+  // an order typed while the model was busy makes that older answer stale: drop it and ask again right away
+  const stale = () => (M.orderSeq || 0) !== seq;
   try {
-    const txt = await llmCall([{ role: 'system', content: llmSystem(b) }, { role: 'user', content: llmStateText(b) + '\n/no_think' }], LLMCFG.url === '/api/llm' ? 1000 : 600);
+    const state = llmStateText(b);
+    const txt = await llmCall([{ role: 'system', content: llmSystem(b) }, { role: 'user', content: state + '\n/no_think' }], LLMCFG.url === '/api/llm' ? 1000 : 600);
     LLM.link = 'ok'; LLM.err = '';
     const obj = llmJSON(txt);
-    if (bodies.includes(b)) llmApply(b, obj, 'llm');
+    if (stale()) M.gap = 0;
+    else if (bodies.includes(b)) { llmApply(b, obj, 'llm'); llmOrderUsed(M, ord); }
   } catch (e) {
     if (!(e && e.parse)) { LLM.link = 'off'; LLM.failAt = performance.now(); }
     LLM.err = e && e.name === 'AbortError' ? 'it took too long to answer' : String((e && e.message) || e).slice(0, 90);
-    if (bodies.includes(b)) llmApply(b, llmLocal(b), 'local');
+    if (stale()) M.gap = 0;
+    else if (bodies.includes(b)) llmApply(b, llmLocal(b), 'local');
   } finally { M.pending = false; LLM.busy = false; llmPanelStatus(); }
 }
 function llmApply(b, o, src) {
   const M = b.llm; o = o && typeof o === 'object' ? o : {};
   let act = String(o.action || '').toLowerCase().trim();
-  if (!['walk', 'fight', 'spawn', 'add', 'jump', 'idle', 'shield', 'hack'].includes(act)) act = 'fight';
+  if (!['walk', 'fight', 'spawn', 'add', 'jump', 'idle', 'shield', 'hack', 'drop'].includes(act)) act = 'fight';
   let what = String(o.what || '').toLowerCase().replace(/[^a-z]/g, ''); what = LLM_ALIAS[what] || what;
   if (act === 'spawn' && !LLM_SPAWN.includes(what)) what = llmFresh(b, LLM_SPAWN.slice(0, 11));
   if (act === 'add' && !LLM_ADD.includes(what)) what = pickOf(LLM_ADD);
   const dw = String(o.dir || '').toLowerCase(), dir = /left/.test(dw) ? -1 : /right/.test(dw) ? 1 : (Math.random() < 0.5 ? -1 : 1);
-  const dur = { walk: rnd(50, 100), fight: rnd(200, 320), spawn: 36, add: 36, jump: 34, idle: rnd(40, 80), shield: 30, hack: 40 }[act];
+  const dur = { walk: rnd(50, 100), fight: rnd(200, 320), spawn: 36, add: 36, jump: 34, idle: rnd(40, 80), shield: 30, hack: 40, drop: 24 }[act];
   M.plan = { act, what, dir, t: 0, dur, done: false };
   M.src = src; M.thought = String(o.thought || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 12).join(' ').slice(0, 64); M.thoughtT = 0;
   const say = String(o.say || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ').slice(0, 36);
@@ -5191,8 +5352,27 @@ function llmApply(b, o, src) {
 }
 // the fallback brain: the same actions, picked by simple rules, when no model is reachable
 // pick the option this bot has used least, so even the local brain varies its play
+// the player's typed orders: an order goes into the next decision, then it is done
+function llmOrderUsed(M, ord) { if (ord && M.order === ord) M.order = null; }
+// the local brain's way to follow an order: keywords to one of its actions
+function llmOrderLocal(text) {
+  const t = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ', w = t.trim().split(' ');
+  const find = list => { for (let i = 0; i < w.length; i++) for (const k of [w[i] + (w[i + 1] || ''), w[i]]) { const a = LLM_ALIAS[k] || k; if (list.includes(a)) return a; } return ''; };
+  const sp = find(LLM_SPAWN), ad = find(LLM_ADD), q = re => re.test(t), ok = pickOf(['on it', 'roger', 'yes boss', 'copy that']);
+  if (q(/ (drop|let go|put (it|that) down|unequip) /)) return { action: 'drop', thought: 'player says drop it', say: ok };
+  if (q(/ (shield|protect|defend|block) /)) return { action: 'shield', thought: 'player wants a shield', say: ok };
+  if (q(/ (hack|disarm|freeze) /)) return { action: 'hack', thought: 'player wants a hack', say: ok };
+  if (ad && (!sp || q(/ (add|give|power|become|equip|wear|eat|enchant) /))) return { action: 'add', what: ad, thought: 'player wants ' + ad, say: ok };
+  if (sp) return { action: 'spawn', what: sp, thought: 'player wants a ' + sp, say: ok };
+  if (q(/ (jump|hop|dodge) /)) return { action: 'jump', thought: 'player says jump', say: ok };
+  if (q(/ left /)) return { action: 'walk', dir: 'left', thought: 'heading left', say: ok };
+  if (q(/ right /)) return { action: 'walk', dir: 'right', thought: 'heading right', say: ok };
+  if (q(/ (stop|wait|stay|idle|chill|calm|watch|relax) /)) return { action: 'idle', thought: 'player says wait', say: ok };
+  return { action: 'fight', thought: 'player wants action', say: ok };
+}
 const llmFresh = (b, list) => { const u = (b.llm && b.llm.used) || {}; const min = Math.min(...list.map(k => u[k] || 0)); return pickOf(list.filter(k => (u[k] || 0) === min)); };
 function llmLocal(b) {
+  if (b.llm && b.llm.order) { const t = b.llm.order.text; b.llm.order = null; return llmOrderLocal(t); }
   const guns = items().filter(o => GUN[o.type] && !o.holder).length, foes = humans().filter(o => o !== b && o.alive).length + vonks.length + pbots.length;
   const have = { fire: b.fire, gloves: b.gloves, shoes: b.shoes, fruit: b.tween, totem: b.stand, spinach: b.spinach }, lacks = LLM_ADD.filter(k => !have[k]);
   const r = Math.random();
@@ -5201,6 +5381,10 @@ function llmLocal(b) {
   if (!foes && r < 0.55) return { action: 'spawn', what: pickOf(['dummy', 'bot', 'barrel', 'box']), thought: 'nobody to play with', say: pickOf(['anyone here?', 'spawning a friend', 'so lonely']) };
   if (b.hp < 50 && !(b.shieldT > 0) && r < 0.35) return { action: 'shield', thought: 'taking damage, shield up', say: 'shields online' };
   if (foes && r < 0.12) return { action: 'hack', thought: 'disarm the closest threat', say: 'hacking...' };
+  if (b.hold && (b.hold.type === 'shotgun' || b.hold.type === 'flamer') && r < 0.2) {
+    const nd = humans().filter(o => o !== b && o.alive).map(o => Math.abs(o.pts[2].x - b.pts[2].x) / b.s).sort((p, q) => p - q)[0];
+    if (nd > 520) return { action: 'drop', thought: b.hold.type + ' is useless at this range', say: 'wrong tool' };
+  }
   if (foes && r < 0.8) return { action: 'fight', thought: 'enemy spotted', say: Math.random() < 0.3 ? pickOf(['engaging', 'target acquired', 'beep boop, fight']) : '' };
   if (!foes) return r < 0.8 && lacks.length ? { action: 'add', what: llmFresh(b, lacks), thought: 'quiet moment, powering up' } : { action: 'walk', dir: Math.random() < 0.5 ? 'left' : 'right', thought: 'scouting the arena' };
   if (r < 0.88) return { action: 'jump', thought: 'dodging around' };
@@ -5209,12 +5393,13 @@ function llmLocal(b) {
 function llmThink(b, dt) {
   chatTick(b, dt);
   if (!b.llm) b.llm = { plan: null, pending: false, hist: [], thought: '', thoughtT: 0, src: '', askT: 0, gap: 30, used: {}, persona: pickOf(LLM_PERSONAS) };
-  const M = b.llm; M.thoughtT += dt; if (M.pending) M.askT += dt;
+  const M = b.llm; M.thoughtT += dt; M.scanT = (M.scanT == null ? 99 : M.scanT) + dt; if (M.pending) M.askT += dt;
   if (xBusy(b)) return;
   const P = M.plan;
   if (P && P.t < P.dur) { P.t += dt; llmDo(b, P, dt); return; }
   if (!M.pending) {
-    M.gap -= dt;
+    const g0 = M.gap; M.gap -= dt;
+    if (g0 > 6 && M.gap <= 6) eyePrime();
     if (M.gap <= 0) {
       M.gap = 30;
       const tryModel = LLM.link !== 'off' || performance.now() - LLM.failAt > 20000;
@@ -5249,6 +5434,13 @@ function llmDo(b, P, dt) {
       }
       gfx.push({ type: 'ring', x: b.pts[6].x, y: b.pts[6].y, r: 40 * s, col: '92,225,255', life: 14, max: 14 });
     }
+  } else if (P.act === 'drop') {
+    b.walk = 0; b.status = 'DROPPING';
+    if (!P.done) {
+      P.done = true; const it = b.hold, hd = b.pts[0];
+      if (it) { release(b, 1); it.dropBy = b; it.dropUntil = performance.now() + 6000; pops.push({ x: hd.x, y: hd.y - 40 * s, text: 'DROPPED ' + String((ITEMS[it.type] && ITEMS[it.type].label) || it.type).toUpperCase(), col: '#5ce1ff', life: 50, max: 50 }); sfx('think', hd.x); }
+      else pops.push({ x: hd.x, y: hd.y - 40 * s, text: 'NOTHING TO DROP', col: '#5ce1ff', life: 50, max: 50 });
+    }
   } else if (P.act === 'jump') {
     b.walk = 0; b.status = 'JUMPING';
     if (!P.done) { P.done = true; for (const q of b.pts) if (q.inv) q.py = q.y + 8 * s; sfx('jump', pel.x); }
@@ -5270,6 +5462,13 @@ function drawLLMHead(c, h, hd, ux, uy, fx, fy) {
   for (const [i, j] of [[0, 1], [1, 2], [0, 3], [1, 4], [2, 5], [3, 4], [4, 5], [3, 6], [4, 6], [4, 7], [5, 7], [6, 7]]) { c.moveTo(P2[i][0], P2[i][1]); c.lineTo(P2[j][0], P2[j][1]); }
   c.stroke();
   P2.forEach(([x, y], i) => { const on = pend ? (Math.floor(t * 3) + i) % 3 === 0 : i % 3 === 0; c.fillStyle = on ? '#e6fbff' : 'rgba(92,225,255,.8)'; c.beginPath(); c.arc(x, y, (on ? 1.5 : 1.1) * s, 0, TAU); c.fill(); });
+  const sc = h.llm && h.llm.scanT;
+  if (sc != null && sc < 26 && !REDUCED) {
+    const k = sc / 26, sx = k * W, a = 0.35 * (1 - k);
+    const sg = c.createLinearGradient(sx - 40, 0, sx, 0); sg.addColorStop(0, 'rgba(92,225,255,0)'); sg.addColorStop(1, 'rgba(92,225,255,' + (a * 0.35).toFixed(3) + ')');
+    c.fillStyle = sg; c.fillRect(sx - 40, 0, 40, FLOOR);
+    c.fillStyle = 'rgba(160,240,255,' + a.toFixed(3) + ')'; c.fillRect(sx, 0, 1.2, FLOOR);
+  }
   c.restore();
 }
 
@@ -5521,6 +5720,7 @@ function drawXTop(c) {
 }
 
 /* ---------------- LLM brain settings panel ---------------- */
+const llmEyeOut = document.getElementById('llm-eye');
 const llmPanel = document.getElementById('llm-panel'), llmUrlIn = document.getElementById('llm-url'), llmModelIn = document.getElementById('llm-model'), llmStat = document.getElementById('llm-stat'), llmOpen = document.getElementById('llm-open');
 function llmPanelStatus() {
   if (llmOpen) llmOpen.dataset.link = LLM.link;
@@ -5545,10 +5745,36 @@ async function llmTest() {
 }
 if (llmPanel) {
   llmUrlIn.value = LLMCFG.url; llmModelIn.value = LLMCFG.model; llmPanelStatus();
-  llmOpen.addEventListener('click', () => { llmPanel.hidden = false; llmUrlIn.focus(); });
+  llmOpen.addEventListener('click', () => { llmPanel.hidden = false; if (llmEyeOut && EYE.text) llmEyeOut.textContent = EYE.text.split('\n').slice(1, EYE_ROWS + 2).join('\n'); llmUrlIn.focus(); });
   document.getElementById('llm-done').addEventListener('click', () => { llmSave(); llmPanelStatus(); llmPanel.hidden = true; llmOpen.focus(); });
   document.getElementById('llm-test').addEventListener('click', llmTest);
   llmPanel.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { llmPanel.hidden = true; llmOpen.focus(); } });
+}
+
+/* ---------------- telling the LLM Bot what to do ---------------- */
+const llmOrderF = document.getElementById('llm-order'), llmOrderIn = document.getElementById('llm-order-in');
+function llmGiveOrder(text) {
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (!text) return 0;
+  let n = 0;
+  for (const b of humans()) if (b.role === 'llm' && b.alive) {
+    if (!b.llm) llmThink(b, 0);
+    const M = b.llm; M.order = { text }; M.orderSeq = (M.orderSeq || 0) + 1; M.plan = null; M.gap = 0; n++;
+    pops.push({ x: b.pts[0].x, y: b.pts[0].y - 46 * b.s, text: 'ORDER RECEIVED', col: '#5ce1ff', life: 60, max: 60 });
+  }
+  return n;
+}
+let llmOrderCk = 0;
+function llmOrderSync(fr) {
+  if (!llmOrderF || (llmOrderCk -= fr) > 0) return;
+  llmOrderCk = 20;
+  const has = bodies.some(b => b.role === 'llm' && b.alive);
+  if (llmOrderF.hidden === has) { llmOrderF.hidden = !has; if (!has && document.activeElement === llmOrderIn) llmOrderIn.blur(); }
+}
+if (llmOrderF && llmOrderF.addEventListener) {
+  llmOrderF.addEventListener('submit', e => { e.preventDefault(); if (llmGiveOrder(llmOrderIn.value)) llmOrderIn.value = ''; });
+  llmOrderF.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') llmOrderIn.blur(); });
+  for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'wheel']) llmOrderF.addEventListener(ev, e => e.stopPropagation(), { passive: true });
 }
 
 
@@ -6999,6 +7225,7 @@ function update(fr) {
   for (const b of bodies.filter(x => x.kind === 'human' && x.role === 'unknown')) unknownThink(b, fr);
   for (const b of bodies) if (b.kind === 'human' && b.role === 'police') policeThink(b, fr);
   for (const b of bodies.slice()) if (b.kind === 'human') { if (b.role === 'owner') ownerThink(b, fr); else if (b.role === 'llm') llmThink(b, fr); else if (b.role === 'streamer') streamerThink(b, fr); else if (b.role === 'playbtn') playThink(b, fr); else if (b.role === 'mutant') mutantThink(b, fr); else if (b.role === 'avenger') avengerThink(b, fr); else if (b.role === 'airbot') airThink(b, fr); }
+  llmOrderSync(fr);
   updateStands(fr);
   updatePolice(fr);
   ppMusic(fr);
@@ -9013,4 +9240,5 @@ requestAnimationFrame(frame);
 window.__gz = { update, get bodies() { return bodies; }, get tally() { return tally; }, fire, spawn, get FLOOR() { return FLOOR; } };
 })();
 </script>
+
 </html>
