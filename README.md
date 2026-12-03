@@ -42,7 +42,7 @@ npm test        # Worker tests, no account needed
 
 ## Protecting your Workers AI budget
 
-`/api/llm` only answers requests from the site itself (the `Origin` header must match). Each visitor gets about 30 decisions a minute per Cloudflare location (`LLM_LIMIT` in `wrangler.jsonc`). Each request is capped at 16 KB in and 800 tokens out. To allow another domain, set `ALLOWED_ORIGINS` in `vars`.
+`/api/llm` only answers requests from the site itself (the `Origin` header must match). Each visitor gets about 30 decisions a minute per Cloudflare location (`LLM_LIMIT` in `wrangler.jsonc`). Each request is capped at 16 KB in and 1,200 tokens out (reasoning included). To allow another domain, set `ALLOWED_ORIGINS` in `vars`.
 
 ## Updating the game
 

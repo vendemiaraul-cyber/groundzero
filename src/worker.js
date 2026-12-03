@@ -6,7 +6,7 @@
 const MODEL = '@cf/openai/gpt-oss-120b';
 const MAX_BODY = 16_000;       // bytes; the game's prompt is about 2-3 KB
 const MAX_PART = 8_000;        // characters per message
-const MAX_TOKENS = 800;        // cap on the answer (gpt-oss also spends some tokens reasoning)
+const MAX_TOKENS = 1200;       // cap on the answer, including the tokens gpt-oss spends reasoning
 
 const json = (data, status = 200, extra = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra } });
@@ -47,11 +47,13 @@ async function handleLLM(request, env, url) {
   const user = clean(msgs.filter(m => m && m.role === 'user').map(m => m.content).pop());
   if (!user) return json({ error: 'no user message' }, 400);
   const maxTokens = Math.max(64, Math.min(MAX_TOKENS, Number(body.max_tokens) || 400));
+  // medium by default: the bot should actually think; the game can ask for low or high
+  const effort = ['low', 'medium', 'high'].includes(body.reasoning_effort) ? body.reasoning_effort : 'medium';
 
   let text = '', lastErr = null;
-  // gpt-oss on the binding speaks the Responses API; low reasoning effort keeps the bot snappy.
+  // gpt-oss on the binding speaks the Responses API.
   try {
-    const r = await env.AI.run(MODEL, { instructions: system || undefined, input: user, reasoning: { effort: 'low' }, max_output_tokens: maxTokens });
+    const r = await env.AI.run(MODEL, { instructions: system || undefined, input: user, reasoning: { effort }, max_output_tokens: maxTokens });
     text = textOf(r);
   } catch (e) { lastErr = e; }
   // Fallback: the Chat Completions shape, which the binding also accepts for gpt-oss.

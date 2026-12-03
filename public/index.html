@@ -5038,23 +5038,65 @@ const LLM = { link: 'untested', busy: false, failAt: -1e9, err: '', model: '', s
 const LLM_SPAWN = ['shotgun', 'nailgun', 'rocket', 'revolver', 'rifle', 'railgun', 'flamer', 'minigun', 'glauncher', 'tesla', 'sniper', 'barrel', 'syringe', 'box', 'dummy', 'bot'];
 const LLM_ADD = ['fire', 'gloves', 'shoes', 'fruit', 'totem'];
 const LLM_ALIAS = { gatling: 'minigun', grenadelauncher: 'glauncher', grenade: 'glauncher', launchergrenade: 'glauncher', teslagun: 'tesla', lightning: 'tesla', sniperrifle: 'sniper', rocketlauncher: 'rocket', launcher: 'rocket', rpg: 'rocket', flamethrower: 'flamer', pistol: 'revolver', gun: 'revolver', crate: 'box', tweenbox: 'box', injection: 'syringe', adrenaline: 'syringe', fireenchantment: 'fire', enchantment: 'fire', saitamagloves: 'gloves', saitamasgloves: 'gloves', glove: 'gloves', peepeepoopooshoes: 'shoes', peepeepoopoo: 'shoes', shoe: 'shoes', tweenfruit: 'fruit', standtotem: 'totem', stand: 'totem', robot: 'bot' };
-const LLM_SYS = [
-  'You are the brain of "LLM Bot", a robot stickman in Ground Zero, a 2D side-view ragdoll physics sandbox.',
-  'Every few seconds you get the arena state and choose your next action.',
-  'Actions:',
-  '- walk: move for a moment. Needs "dir": "left" or "right".',
-  '- fight: grab the nearest weapon, or attack the nearest enemy, for a few seconds.',
-  '- spawn: make something appear next to you. "what" is one of: ' + LLM_SPAWN.join(', ') + '.',
-  '- add: give yourself a power. "what" is one of: fire (fire enchantment: fireballs, flame dash, eruptions), gloves (Saitama\'s Gloves: huge punches), shoes (PeePeePooPoo Shoes: kicks and air combos), fruit (Tween fruit: bouncy), totem (a Stand spirit that fights beside you), spinach (cartoon strength: windmill arm punches and throwing people).',
-  '- jump: hop.',
-  '- shield: raise an energy shield that blocks most damage for 5 seconds (good when hurt or under fire).',
-  '- hack: hack the nearest enemy so it drops its weapon and freezes for a few seconds.',
-  '- idle: stand and watch.',
-  'Reply with ONLY one JSON object and nothing else, for example:',
-  '{"thought": "no weapon nearby, making one", "action": "spawn", "what": "shotgun", "say": "time to gear up"}',
-  'Fields: thought (why, max 12 words), action, dir (walk only), what (spawn and add only), say (optional line spoken out loud, max 8 words).',
-  'Play like a fun, chaotic sandbox player: arm yourself, add powers you lack, spawn things, fight enemies, survive.'
-].join('\n');
+// What each choice is good for, so the model can reason about the moment instead of grabbing the first thing on the list.
+const LLM_GEAR = {
+  shotgun: 'shotgun: wide blast, deadly up close, useless far away',
+  nailgun: 'nailgun: fast bursts of nails, good at middle range',
+  rocket: 'rocket: slow explosive rocket, hits groups, can hurt you up close',
+  revolver: 'revolver: six strong single shots, any range',
+  rifle: 'rifle: accurate bursts, middle to long range',
+  railgun: 'railgun: charges, then pierces everyone in a straight line',
+  flamer: 'flamer: sets enemies on fire, very short range',
+  minigun: 'minigun: spins up, then a huge stream of bullets',
+  glauncher: 'glauncher: bouncing grenades, good against enemies behind cover or in groups',
+  tesla: 'tesla: lightning that chains between nearby enemies',
+  sniper: 'sniper: one huge shot, best when the enemy is far away',
+  barrel: 'barrel: explosive barrel, a trap to set near enemies',
+  syringe: 'syringe: heals you or revives a knocked-out character',
+  box: 'box: a bouncy crate to use as cover',
+  dummy: 'dummy: a harmless target to practise on',
+  bot: 'bot: another fighter, more chaos'
+};
+const LLM_POWER = {
+  fire: 'fire: fire enchantment (fireballs, flame dash, eruptions)',
+  gloves: "gloves: Saitama's Gloves (huge charged punches, best up close)",
+  shoes: 'shoes: PeePeePooPoo Shoes (kicks and air combos, up close)',
+  fruit: 'fruit: Tween fruit (you become bouncy and hard to pin down)',
+  totem: 'totem: a Stand spirit that fights beside you',
+  spinach: 'spinach: cartoon strength (windmill punches, throwing people)'
+};
+const LLM_PERSONAS = [
+  'a patient sniper who likes to keep distance',
+  'a chaotic gremlin who loves weird combos and explosions',
+  'a brawler who prefers powers and fists over guns',
+  'a careful tactician who reacts to what enemies are holding',
+  'an engineer who builds cover and sets traps',
+  'a showoff who wants the coolest-looking plays',
+  'a survivor who plays safe when hurt and aggressive when healthy'
+];
+const llmShuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function llmSystem(b) {
+  const M = b.llm;
+  return [
+    'You are the brain of "LLM Bot", a robot stickman in Ground Zero, a 2D side-view ragdoll physics sandbox.',
+    'Your personality: ' + (M.persona || LLM_PERSONAS[0]) + '.',
+    'Every few seconds you get the arena state. Think about it before choosing: how far away the enemies are, what they are holding, your health, what you already have, and what you did recently. Pick what fits this exact moment, not a habit.',
+    'Actions:',
+    '- walk: move for a moment. Needs "dir": "left" or "right".',
+    '- fight: grab the nearest weapon or attack the nearest enemy for a few seconds.',
+    '- spawn: make something appear next to you. Needs "what". Options (in no particular order):',
+    ...llmShuffle(LLM_SPAWN).map(k => '    ' + (LLM_GEAR[k] || k)),
+    '- add: give yourself a power you do not have yet. Needs "what". Options (in no particular order):',
+    ...llmShuffle(LLM_ADD).map(k => '    ' + (LLM_POWER[k] || k)),
+    '- shield: an energy shield that blocks most damage for 5 seconds (when hurt or under fire).',
+    '- hack: the nearest enemy drops its weapon and freezes for a few seconds (great against armed enemies).',
+    '- jump: hop.',
+    '- idle: stand and watch.',
+    'Rules: do not spawn or add the same thing you used in your recent actions unless it clearly wins the fight. Vary your play.',
+    'Reply with ONLY one JSON object, no other text, with these fields:',
+    '{"thought": "<your reasoning about this moment, max 10 words>", "action": "<one action>", "dir": "<left|right, walk only>", "what": "<item or power, spawn/add only>", "say": "<optional, max 5 words, punchy>"}'
+  ].join('\n');
+}
 function llmStateText(b) {
   const pel = b.pts[2], pct = x => Math.round(x / W * 100);
   const rel = x => { const d = Math.round((x - pel.x) / b.s); return Math.abs(d) < 40 ? 'right next to you' : d < 0 ? (-d) + 'px to your left' : d + 'px to your right'; };
@@ -5067,8 +5109,12 @@ function llmStateText(b) {
   L.push('OTHERS: ' + (H.length ? H.join('; ') : 'nobody, you are alone') + '.');
   const its = items().filter(o => !o.holder).slice(0, 8);
   L.push('ITEMS ON THE FLOOR: ' + (its.length ? its.map(o => o.type + ' ' + rel(mid(o).x)).join('; ') : 'none') + '.');
-  L.push('YOUR LAST ACTIONS: ' + (b.llm.hist.slice(-3).join(', ') || 'none yet') + '.');
-  L.push('Choose your next action.');
+  const near = humans().filter(o => o !== b && o.alive).map(o => Math.abs(o.pts[2].x - pel.x) / b.s).sort((p, q) => p - q)[0];
+  L.push('NEAREST ENEMY: ' + (near == null ? 'none' : near < 90 ? 'very close (melee range)' : near < 260 ? 'close' : near < 500 ? 'middle distance' : 'far away') + '.');
+  const used = Object.entries(b.llm.used || {}).sort((p, q) => q[1] - p[1]).map(([k, n]) => k + ' x' + n);
+  L.push('THINGS YOU ALREADY USED THIS FIGHT: ' + (used.join(', ') || 'nothing yet') + '.');
+  L.push('YOUR LAST ACTIONS (oldest first): ' + (b.llm.hist.slice(-6).join(', ') || 'none yet') + '.');
+  L.push('Think, then choose your next action.');
   return L.join('\n');
 }
 function llmJSON(txt) {
@@ -5080,7 +5126,8 @@ function llmJSON(txt) {
 async function llmCall(messages, maxTok) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 45000);
   try {
-    const body = { messages, temperature: 0.8, max_tokens: maxTok, stream: false };
+    const body = { messages, temperature: 0.9, max_tokens: maxTok, stream: false };
+    if (LLMCFG.url === '/api/llm') body.reasoning_effort = 'medium';
     if (LLMCFG.model.trim()) body.model = LLMCFG.model.trim();
     const res = await fetch(LLMCFG.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
     if (!res.ok) throw new Error('the server answered ' + res.status);
@@ -5093,7 +5140,7 @@ async function llmCall(messages, maxTok) {
 async function llmAsk(b) {
   const M = b.llm; LLM.busy = true; M.pending = true; M.askT = 0;
   try {
-    const txt = await llmCall([{ role: 'system', content: LLM_SYS }, { role: 'user', content: llmStateText(b) + '\n/no_think' }], 400);
+    const txt = await llmCall([{ role: 'system', content: llmSystem(b) }, { role: 'user', content: llmStateText(b) + '\n/no_think' }], LLMCFG.url === '/api/llm' ? 1000 : 600);
     LLM.link = 'ok'; LLM.err = '';
     const obj = llmJSON(txt);
     if (bodies.includes(b)) llmApply(b, obj, 'llm');
@@ -5108,35 +5155,39 @@ function llmApply(b, o, src) {
   let act = String(o.action || '').toLowerCase().trim();
   if (!['walk', 'fight', 'spawn', 'add', 'jump', 'idle', 'shield', 'hack'].includes(act)) act = 'fight';
   let what = String(o.what || '').toLowerCase().replace(/[^a-z]/g, ''); what = LLM_ALIAS[what] || what;
-  if (act === 'spawn' && !LLM_SPAWN.includes(what)) what = pickOf(LLM_SPAWN.slice(0, 7));
+  if (act === 'spawn' && !LLM_SPAWN.includes(what)) what = llmFresh(b, LLM_SPAWN.slice(0, 11));
   if (act === 'add' && !LLM_ADD.includes(what)) what = pickOf(LLM_ADD);
   const dw = String(o.dir || '').toLowerCase(), dir = /left/.test(dw) ? -1 : /right/.test(dw) ? 1 : (Math.random() < 0.5 ? -1 : 1);
   const dur = { walk: rnd(50, 100), fight: rnd(200, 320), spawn: 36, add: 36, jump: 34, idle: rnd(40, 80), shield: 30, hack: 40 }[act];
   M.plan = { act, what, dir, t: 0, dur, done: false };
-  M.src = src; M.thought = String(o.thought || '').replace(/\s+/g, ' ').trim().slice(0, 70); M.thoughtT = 0;
-  const say = String(o.say || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+  M.src = src; M.thought = String(o.thought || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 12).join(' ').slice(0, 64); M.thoughtT = 0;
+  const say = String(o.say || '').replace(/\s+/g, ' ').trim().split(' ').slice(0, 6).join(' ').slice(0, 36);
+  if (act === 'spawn' || act === 'add') { M.used = M.used || {}; M.used[what] = (M.used[what] || 0) + 1; }
   if (say) xSay(b, say, false, 'LLMBot' + (b.id % 100));
   M.hist.push(act + (act === 'walk' ? ' ' + (dir < 0 ? 'left' : 'right') : act === 'spawn' || act === 'add' ? ' ' + what : ''));
-  if (M.hist.length > 6) M.hist.shift();
+  if (M.hist.length > 8) M.hist.shift();
   sfx('think', b.pts[0].x);
 }
 // the fallback brain: the same actions, picked by simple rules, when no model is reachable
+// pick the option this bot has used least, so even the local brain varies its play
+const llmFresh = (b, list) => { const u = (b.llm && b.llm.used) || {}; const min = Math.min(...list.map(k => u[k] || 0)); return pickOf(list.filter(k => (u[k] || 0) === min)); };
 function llmLocal(b) {
   const guns = items().filter(o => GUN[o.type] && !o.holder).length, foes = humans().filter(o => o !== b && o.alive).length + vonks.length + pbots.length;
   const have = { fire: b.fire, gloves: b.gloves, shoes: b.shoes, fruit: b.tween, totem: b.stand, spinach: b.spinach }, lacks = LLM_ADD.filter(k => !have[k]);
   const r = Math.random();
-  if (!b.hold && !guns && r < 0.5) return { action: 'spawn', what: pickOf(LLM_SPAWN.slice(0, 7)), thought: 'no weapons around, making one', say: pickOf(['spawning backup', 'need a weapon', 'one gun, please']) };
-  if (lacks.length && r < 0.25) { const w = pickOf(lacks); return { action: 'add', what: w, thought: 'power up: ' + w, say: pickOf(['power up!', 'adding ' + w, 'upgrade time']) }; }
+  if (!b.hold && !guns && r < 0.5) return { action: 'spawn', what: llmFresh(b, LLM_SPAWN.slice(0, 11)), thought: 'no weapons around, making one', say: pickOf(['spawning backup', 'need a weapon', 'one gun, please']) };
+  if (lacks.length && r < 0.25) { const w = llmFresh(b, lacks); return { action: 'add', what: w, thought: 'power up: ' + w, say: pickOf(['power up!', 'adding ' + w, 'upgrade time']) }; }
   if (!foes && r < 0.55) return { action: 'spawn', what: pickOf(['dummy', 'bot', 'barrel', 'box']), thought: 'nobody to play with', say: pickOf(['anyone here?', 'spawning a friend', 'so lonely']) };
   if (b.hp < 50 && !(b.shieldT > 0) && r < 0.35) return { action: 'shield', thought: 'taking damage, shield up', say: 'shields online' };
   if (foes && r < 0.12) return { action: 'hack', thought: 'disarm the closest threat', say: 'hacking...' };
   if (foes && r < 0.8) return { action: 'fight', thought: 'enemy spotted', say: Math.random() < 0.3 ? pickOf(['engaging', 'target acquired', 'beep boop, fight']) : '' };
-  if (r < 0.9) return { action: 'jump', thought: 'jumping for fun' };
+  if (!foes) return r < 0.8 && lacks.length ? { action: 'add', what: llmFresh(b, lacks), thought: 'quiet moment, powering up' } : { action: 'walk', dir: Math.random() < 0.5 ? 'left' : 'right', thought: 'scouting the arena' };
+  if (r < 0.88) return { action: 'jump', thought: 'dodging around' };
   return { action: 'walk', dir: Math.random() < 0.5 ? 'left' : 'right', thought: 'exploring' };
 }
 function llmThink(b, dt) {
   chatTick(b, dt);
-  if (!b.llm) b.llm = { plan: null, pending: false, hist: [], thought: '', thoughtT: 0, src: '', askT: 0, gap: 30 };
+  if (!b.llm) b.llm = { plan: null, pending: false, hist: [], thought: '', thoughtT: 0, src: '', askT: 0, gap: 30, used: {}, persona: pickOf(LLM_PERSONAS) };
   const M = b.llm; M.thoughtT += dt; if (M.pending) M.askT += dt;
   if (xBusy(b)) return;
   const P = M.plan;
