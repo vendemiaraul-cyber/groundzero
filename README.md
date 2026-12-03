@@ -46,4 +46,4 @@ npm test        # Worker tests, no account needed
 
 ## Updating the game
 
-Replace `public/index.html` with the new `ground-zero.html` and deploy.
+`public/index.html` is the game file (`ground-zero.html`) wrapped in `<!doctype html><html lang="en">` … `</html>`, so browsers use standards mode. To update, wrap the new file the same way and deploy.
