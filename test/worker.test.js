@@ -30,7 +30,10 @@ calls.length = 0;
 r = await worker.fetch(post(gameBody), makeEnv(() => responsesShape('{"action":"spawn","what":"minigun","thought":"need firepower"}')));
 j = await r.json();
 ok(r.status === 200 && j.choices[0].message.content.includes('"minigun"'), 'POST /api/llm returns the model answer in chat-completions shape');
-ok(calls[0].model === '@cf/openai/gpt-oss-120b' && calls[0].input.instructions.includes('LLM Bot') && !calls[0].input.input.includes('/no_think') && calls[0].input.reasoning.effort === 'low', 'sends instructions + input with low reasoning, strips /no_think');
+ok(calls[0].model === '@cf/openai/gpt-oss-120b' && calls[0].input.instructions.includes('LLM Bot') && !calls[0].input.input.includes('/no_think') && calls[0].input.reasoning.effort === 'medium', 'sends instructions + input with medium reasoning by default, strips /no_think');
+calls.length = 0;
+await worker.fetch(post({ ...gameBody, reasoning_effort: 'high' }), makeEnv(() => responsesShape('{}')));
+ok(calls[0].input.reasoning.effort === 'high', 'the game can ask for a reasoning effort');
 
 // fallback to the messages shape when the Responses call fails
 calls.length = 0;
