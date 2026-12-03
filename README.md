@@ -15,6 +15,17 @@ test/worker.test.js the Worker with a fake Workers AI binding
 
 When the game loads from this site, it checks `/api/health` and points the LLM Bot at `/api/llm`. The bot's tag then reads `LLM BOT [ONLINE]`, and its thoughts show `[gpt-oss-120b]`. The **LLM brain** button still lets a player switch to their own server (LM Studio, Ollama). If the API is down, the bot falls back to its built-in local brain.
 
+## How the LLM Bot sees
+
+No vision model is involved. Before each decision the game itself:
+
+- **reads the arena's pixels**: it shrinks the canvas to a 48×12 grid and compares it with the empty wall and with a grab taken a few frames earlier. That marks explosions and flashes (`*`), fire (`^`), movement (`~`) and anything that isn't the wall (`#`). Screen shake and flashes are cancelled out, and the HUD is skipped.
+- **scans every entity**: characters (numbered, nearest first, with hp, weapon, on fire, coming at you), floor items (lettered) and projectiles flying at the bot.
+
+Both go into the prompt as a small text map, so gpt-oss-120b can "look" at the fight. The **LLM brain** panel shows the bot's last look.
+
+Players can also **give orders**: when an LLM Bot is in the arena, a "Tell LLM Bot what to do…" box appears at the bottom of the arena. The order goes into the next decision. Without a model, the built-in brain picks the closest action from keywords. The bot can now also **drop** what it is holding.
+
 ## Deploy
 
 You need a Cloudflare account. Workers AI is included, with a daily free allocation, and is billed per token beyond that (gpt-oss-120b: $0.35 per million input tokens, $0.75 per million output tokens).
